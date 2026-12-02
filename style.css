@@ -172,6 +172,7 @@ h1,h2,h3 { font-family:var(--serif); line-height:1.16 }
 .pcard.SSR::after,.pcard.UR::after { content:""; position:absolute; inset:-15%; z-index:3; pointer-events:none; background:linear-gradient(113deg,transparent 42%,#fcedb4a0 49%,#e9dfff64 50%,#e9fff955 52%,transparent 57%); mix-blend-mode:screen; opacity:.24; animation:foil-slide 9s ease-in-out infinite }
 .pc-art { position:relative; overflow:hidden; display:block; aspect-ratio:1.18; border:1px solid var(--rare); border-radius:10px 10px 2px 2px; background:radial-gradient(ellipse at 45% 35%,var(--rare),#263e36 75%) }
 .pc-art img { width:100%; height:100%; object-fit:cover; object-position:center 41% }
+.art-pending { position:absolute; z-index:1; top:57%; left:0; right:0; text-align:center; color:#dbcbab; font-size:11px; letter-spacing:.17em }
 .pc-art::after { content:""; position:absolute; inset:0; background:linear-gradient(180deg,#151f22a0,transparent 28%,transparent 48%,#101918e8); pointer-events:none }
 .pc-top,.pc-heading { position:absolute; left:12px; right:12px; z-index:1 }
 .pc-top { top:11px; display:flex; align-items:center; justify-content:space-between }

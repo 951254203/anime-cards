@@ -17,6 +17,7 @@ window.ANIMA_PORTRAITS = {
   "一拳超人|埼玉": "a6c6648d006363-keihh.webp",
   "一拳超人|杰诺斯": "5d673e62eb97a8-keihh.webp",
   "七大罪|梅利奥达斯": "78f17a0a310429-keihh.webp",
+  "东京喰种|金木研": "c78471dd5ea81d-keihh.webp",
   "为美好的世界献上祝福|惠惠": "ce2184295e3022-keihh.webp",
   "为美好的世界献上祝福|阿库娅": "b44f4ef99d878f-keihh.webp",
   "乱马1/2|早乙女乱马": "f88be62527b5c6-keihh.webp",

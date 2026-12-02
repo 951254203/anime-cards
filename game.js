@@ -730,6 +730,7 @@
     const ep = screenInfo(c);
     return '<article class="pcard ' + c.rarity + '">' +
       '<div class="pc-art"><img alt="" src="' + portrait(c) + '">' +
+      (!c.fake && !c.gen && !window.ART.characterPortrait(c) ? '<span class="art-pending">立绘待补</span>' : '') +
       '<div class="pc-top"><span class="serial">NO. ' + cardNo(c) + '</span>' +
       '<span class="rarity-badge">' + c.rarity + ' · ' + RINFO[c.rarity].name + '</span></div>' +
       '<div class="pc-heading"><h2 class="pc-name">' + esc(c.name) + '</h2>' +

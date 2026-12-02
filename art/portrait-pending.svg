@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 548">
+  <defs><radialGradient id="field" cx=".5" cy=".36" r=".74"><stop stop-color="#36584b"/><stop offset="1" stop-color="#142624"/></radialGradient><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M0 24V0h24" fill="none" stroke="#cfbd91" opacity=".13"/></pattern></defs>
+  <path fill="url(#field)" d="M0 0h600v548H0z"/><path fill="url(#grid)" d="M0 0h600v548H0z"/>
+  <g fill="none" stroke="#cfbd91" stroke-width="1.2" opacity=".63">
+    <circle cx="300" cy="229" r="94"/><circle cx="300" cy="229" r="78" stroke-dasharray="3 7"/>
+    <path d="M300 164c9 42 23 56 65 65-42 9-56 23-65 65-9-42-23-56-65-65 42-9 56-23 65-65Z"/>
+    <rect x="25" y="25" width="550" height="498" rx="11"/>
+  </g>
+</svg>

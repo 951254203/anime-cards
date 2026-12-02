@@ -38,11 +38,16 @@
 
   const root = 'art/edition/';
   window.ART = {
-    portrait(card) {
+    characterPortrait(card) {
       const artwork = window.ANIMA_PORTRAITS?.[card.id];
       if (artwork) return 'art/anima/' + artwork;
       const signature = signatureArt[card.id];
-      if (signature) return root + 'signature-' + signature + '.webp';
+      return signature ? root + 'signature-' + signature + '.webp' : '';
+    },
+    portrait(card) {
+      const artwork = window.ART.characterPortrait(card);
+      if (artwork) return artwork;
+      if (!card.fake && !card.gen) return 'art/portrait-pending.svg';
       const seed = hash(card.id);
       const variation = (seed >>> 11) % 6;
       if (card.look?.hair === '无' && card.look.acc?.some(a => a === '兽耳' || a === '角')) {
