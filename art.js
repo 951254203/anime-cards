@@ -28,7 +28,7 @@
     '新世纪福音战士|绫波丽': 'rei', '新世纪福音战士|明日香': 'asuka', '宝可梦|皮卡丘': 'pikachu',
     '灌篮高手|樱木花道': 'hanamichi', '名侦探柯南|灰原哀': 'haibara', '魔卡少女樱|木之本樱': 'sakura',
     '进击的巨人|利威尔': 'levi', '葬送的芙莉莲|芙莉莲': 'frieren',
-    '狐妖小红娘|涂山红红': 'honghong', '刺客伍六七|伍六七': 'wuliuqi'
+    '狐妖小红娘|涂山红红': 'honghong'
   };
   function hash(id) {
     let value = 2166136261;
@@ -39,6 +39,7 @@
   const root = 'art/edition/';
   window.ART = {
     characterPortrait(card) {
+      if (card.fake || card.gen) return '';
       const artwork = window.ANIMA_PORTRAITS?.[card.id];
       if (artwork) return 'art/anima/' + artwork;
       const signature = signatureArt[card.id];
