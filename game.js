@@ -6,8 +6,13 @@
   'use strict';
 
   const D = window.ANIME_DATA || { cards: [], works: {}, total: 0 };
+  const EXCLUDED_WORK = '我的英雄学院';
+  function isPlayable(card) {
+    return !!card && card.work !== EXCLUDED_WORK && !card.id.startsWith(EXCLUDED_WORK + '|');
+  }
   const ORIGINAL = D.cards || [];
-  const REAL = ORIGINAL.concat(window.ANIME_EXTRA || []);
+  const INACTIVE_NAME_SLOTS = D.inactiveNameSlots || [];
+  const REAL = ORIGINAL.concat(window.ANIME_EXTRA || []).filter(isPlayable);
   const COLLECTIBLE = REAL.filter(isCollectible);
   const SERIES = new Map();
   for (const card of COLLECTIBLE) {
@@ -116,14 +121,27 @@
     '荒川线', '猫柳庄', '雨宫侦探社', '远雷', '群青', '薄明'];
 
   function pickFrom(rng, arr) { return arr[Math.floor(rng() * arr.length)]; }
+  function fictionalName(rng, origin) {
+    return origin === 'JP' ? pickFrom(rng, JP_SUR) + pickFrom(rng, JP_GIVEN) : pickFrom(rng, CN_SUR) + pickFrom(rng, CN_GIVEN);
+  }
+  function originalNamesake(rng) {
+    const position = Math.floor(rng() * (ORIGINAL.length + INACTIVE_NAME_SLOTS.length));
+    if (INACTIVE_NAME_SLOTS.includes(position)) return undefined;
+    const offset = INACTIVE_NAME_SLOTS.filter(index => index < position).length;
+    return ORIGINAL[position - offset];
+  }
   function buildFake(i) {
     const rng = mulberry32(hash32('fake#' + i));
     const r = rng();
     const rarity = r < 0.58 ? 'N' : r < 0.88 ? 'R' : r < 0.975 ? 'SR' : r < 0.997 ? 'SSR' : 'UR';
     const origin = rng() < 0.6 ? 'JP' : 'CN';
     let name;
-    if (rng() < 0.08 && REAL.length) name = ORIGINAL[Math.floor(rng() * ORIGINAL.length)].name;
-    else name = origin === 'JP' ? pickFrom(rng, JP_SUR) + pickFrom(rng, JP_GIVEN) : pickFrom(rng, CN_SUR) + pickFrom(rng, CN_GIVEN);
+    if (rng() < 0.08 && ORIGINAL.length) {
+      const namesake = originalNamesake(rng);
+      name = isPlayable(namesake) ? namesake.name : fictionalName(mulberry32(hash32('replacement-name|' + i)), origin);
+    } else {
+      name = fictionalName(rng, origin);
+    }
     const work = pickFrom(rng, ANIME_TITLES);
     const lean = pickFrom(rng, GEN_LEANS);
     const role = pickFrom(rng, GEN_ROLES);
@@ -423,9 +441,12 @@
     if (real.length && Math.random() < 0.55) return real[Math.floor(Math.random() * real.length)];
     return genCard(name, 'N', name + '#' + rk + '#' + Math.random() + '#' + Date.now());
   }
-  function getCard(id) { return session?.cards.find(card => card.id === id) || BY_ID.get(id) || S.gen[id]; }
+  function getCard(id) {
+    const card = session?.cards.find(card => card.id === id) || BY_ID.get(id) || S.gen[id];
+    return isPlayable(card) ? card : undefined;
+  }
   function isCollectible(card) {
-    return !!card && !card.fake && !card.gen && !card.id.startsWith('fake#') && !card.id.startsWith('ns|') &&
+    return isPlayable(card) && !card.fake && !card.gen && !card.id.startsWith('fake#') && !card.id.startsWith('ns|') &&
       !!window.ART.characterPortrait(card);
   }
   function rarityOf(card) { return isCollectible(card) ? card.rarity : 'N'; }
@@ -632,10 +653,24 @@
   /* ---------------- render shell ---------------- */
   let screen = 'home';
   let session = S.pending && Array.isArray(S.pending.cards) ? S.pending : null;
+  let revealOnResume = false;
   if (session) {
-    session.cards = session.cards.map(drawnCard);
-    session.firsts = (session.firsts || []).filter(i => isCollectible(session.cards[i]));
-    if (!isCollectible(session.cards[session.i])) session.note = session.note?.match(/经验.*$/)?.[0] || '';
+    const retained = session.cards.map((card, index) => ({ card, index })).filter(({ card }) => isPlayable(card));
+    if (!retained.length || session.series === EXCLUDED_WORK) {
+      S.pending = session = null;
+      persist();
+    } else {
+      const firsts = session.firsts || [];
+      const currentKept = isPlayable(session.cards[session.i]);
+      const finished = session.i >= session.cards.length;
+      const revealed = retained.filter(({ index }) => index <= session.i).length;
+      session.cards = retained.map(({ card }) => drawnCard(BY_ID.get(card.id) || card));
+      session.firsts = retained.flatMap(({ card, index }, current) => isCollectible(card) && firsts.includes(index) ? [current] : []);
+      revealOnResume = revealed === 0;
+      session.i = finished ? retained.length : Math.max(0, revealed - 1);
+      if (!currentKept) session.note = '开包进度已恢复';
+      else if (!isCollectible(session.cards[session.i])) session.note = session.note?.match(/经验.*$/)?.[0] || '';
+    }
   }
   const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)');
   if (session) screen = 'result';
@@ -1363,6 +1398,10 @@
       return;
     }
     checkTrophies(true);
+    if (revealOnResume) {
+      revealCard();
+      return;
+    }
     render();
     if (session) return;
     const dbg = (location.hash || '').replace('#', '');
