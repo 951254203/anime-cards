@@ -6,7 +6,15 @@
   'use strict';
 
   const D = window.ANIME_DATA || { cards: [], works: {}, total: 0 };
-  const REAL = D.cards || [];
+  const ORIGINAL = D.cards || [];
+  const REAL = ORIGINAL.concat(window.ANIME_EXTRA || []);
+  const SERIES = new Map();
+  for (const card of REAL) {
+    if (!SERIES.has(card.work)) SERIES.set(card.work, []);
+    SERIES.get(card.work).push(card);
+  }
+  const seriesNames = [...SERIES.keys()].sort((a, b) => a.localeCompare(b, 'zh-Hans'));
+  const SERIES_COST = 20;
   let CARDS = REAL.slice();
   let TOTAL = CARDS.length || 1;
   let BY_ID = new Map(CARDS.map(c => [c.id, c]));
@@ -113,7 +121,7 @@
     const rarity = r < 0.58 ? 'N' : r < 0.88 ? 'R' : r < 0.975 ? 'SR' : r < 0.997 ? 'SSR' : 'UR';
     const origin = rng() < 0.6 ? 'JP' : 'CN';
     let name;
-    if (rng() < 0.08 && REAL.length) name = REAL[Math.floor(rng() * REAL.length)].name;
+    if (rng() < 0.08 && REAL.length) name = ORIGINAL[Math.floor(rng() * ORIGINAL.length)].name;
     else name = origin === 'JP' ? pickFrom(rng, JP_SUR) + pickFrom(rng, JP_GIVEN) : pickFrom(rng, CN_SUR) + pickFrom(rng, CN_GIVEN);
     const work = pickFrom(rng, ANIME_TITLES);
     const lean = pickFrom(rng, GEN_LEANS);
@@ -197,7 +205,7 @@
       coll: {}, gen: {}, lastName: '',
       opened: 0, claims: {}, trophies: {}, sound: true,
       counters: { ssrPlus: 0, ur: 0, ten: 0, market: 0 },
-      recent: []
+      recent: [], shards: 0
     };
   }
   let S = load();
@@ -218,7 +226,8 @@
         gen: o.gen || {},
         lastName: o.lastName || '',
         counters: Object.assign({}, base.counters, o.counters || {}),
-        recent: o.recent || []
+        recent: o.recent || [],
+        shards: Math.max(0, Number.isSafeInteger(o.shards) ? o.shards : 0)
       });
     } catch (e) { return freshSave(); }
   }
@@ -401,6 +410,14 @@
     return genCard(name, rk, name + '#' + rk + '#' + Math.random() + '#' + Date.now());
   }
   function getCard(id) { return BY_ID.get(id) || (S.gen && S.gen[id]); }
+  function pseudoReason(card) {
+    if (card.fake || card.gen || card.id.startsWith('fake#') || card.id.startsWith('ns|')) return '虚构或同名角色';
+    return window.ART.characterPortrait(card) ? '' : '原作角色 · 立绘待核对';
+  }
+  function cardName(card) {
+    const reason = pseudoReason(card);
+    return esc(card.name) + (reason ? '<small class="pseudo" title="' + reason + '">伪</small>' : '');
+  }
 
   /* ---------------- exp & collection ---------------- */
   function addCharge(n, tier) {
@@ -625,6 +642,7 @@
       if (screen === 'home') body = homeHTML();
       else if (screen === 'result') body = resultHTML();
       else if (screen === 'binder') body = binderHTML();
+      else if (screen === 'series') body = seriesHTML();
       else if (screen === 'market') body = marketHTML();
       else if (screen === 'trophy') body = trophyHTML();
       app.dataset.screen = screen;
@@ -713,7 +731,8 @@
       '<div class="home-controls"><button class="btn primary" data-act="' + (n ? 'tear' : 'nav') + '" ' +
       (n ? 'data-pack="' + selPack + '"' : 'data-v="market"') + '>' +
       (n ? '开启' + p.name : '去市场领包') + ARROW + '</button>' +
-      '<p class="stage-hint">' + (n ? '也可在卡包上向右滑动撕开封口' : '库存为空') + '</p></div></div>' +
+      '<p class="stage-hint">' + (n ? '也可在卡包上向右滑动撕开封口' : '库存为空') + '</p></div>' +
+      '<button class="text-btn series-home" data-act="nav" data-v="series">作品图鉴 · ' + fmt(S.shards) + ' 碎片 ›</button></div>' +
       '<div class="stage stage-' + art.tier + '" style="' + packStyle(selPack) + '">' +
       '<div class="stage-landscape" aria-hidden="true"></div><div class="stage-orbit" aria-hidden="true"><i></i><i></i><i></i><i></i></div>' +
       '<div class="stage-caption"><span>' + p.name + '</span><small>' + esc(p.desc) + '</small></div>' +
@@ -733,7 +752,7 @@
       (!c.fake && !c.gen && !window.ART.characterPortrait(c) ? '<span class="art-pending">立绘待补</span>' : '') +
       '<div class="pc-top"><span class="serial">NO. ' + cardNo(c) + '</span>' +
       '<span class="rarity-badge">' + c.rarity + ' · ' + RINFO[c.rarity].name + '</span></div>' +
-      '<div class="pc-heading"><h2 class="pc-name">' + esc(c.name) + '</h2>' +
+      '<div class="pc-heading"><h2 class="pc-name">' + cardName(c) + '</h2>' +
       '<p class="pc-work">《' + esc(c.work) + '》</p></div></div>' +
       '<div class="pc-meta"><span>' + (c.origin === 'JP' ? '日漫' : '国漫') + ' · ' + c.year + '</span>' +
       '<span>' + esc(c.role) + ' · ' + esc(c.lean) + '向' + (c.gen ? ' · 同名' : '') + '</span></div>' +
@@ -800,7 +819,7 @@
   }
   function resultHTML() {
     if (!session) return '<div class="empty">没有正在开包</div>';
-    const p = PACKS[session.packKey];
+    const p = session.series ? {name: '《' + esc(session.series) + '》专场'} : PACKS[session.packKey];
     const n = session.cards.length;
     const c = session.cards[session.i];
     const summary = session.i >= n;
@@ -812,8 +831,9 @@
         '</b> 重复</span><span><b>+' + session.exp + '</b> 经验</span></div>' +
         '<div class="binder-grid">' + cards + '</div>' +
         '<div class="result-actions"><button class="btn ghost" data-act="nav" data-v="binder">去图鉴</button>' +
-        '<button class="btn primary" data-act="' + (packCount(session.packKey) ? 'again' : 'back') + '">' +
-        (packCount(session.packKey) ? '再开一包' : '回到主页') + ARROW + '</button></div></section>';
+        (session.series ? '<button class="btn primary" data-act="nav" data-v="series">回作品图鉴' + ARROW + '</button>' :
+          '<button class="btn primary" data-act="' + (packCount(session.packKey) ? 'again' : 'back') + '">' +
+          (packCount(session.packKey) ? '再开一包' : '回到主页') + ARROW + '</button>') + '</div></section>';
     }
     const caption = session.sub || p.name;
     return '<section class="result ' + c.rarity + '">' +
@@ -860,7 +880,10 @@
       S.coll[c.id] = { n: 0, f: false, t: Date.now() };
       session.newOnes++;
       session.firsts.push(session.i);
-    } else session.dupes++;
+    } else {
+      session.dupes++;
+      S.shards += RANK_OF[c.rarity] + 1;
+    }
     S.coll[c.id].n++;
     S.coll[c.id].t ||= Date.now();
     if (c.gen) {
@@ -874,7 +897,7 @@
     if (c.rarity === 'UR') S.counters.ur++;
     session.exp += expGain;
     const ups = addCharge(expGain, RANK_OF[c.rarity]);
-    session.note = (isNew ? '首次收录' : '重复卡牌') + ' · 经验 +' + expGain +
+    session.note = (isNew ? '首次收录' : '重复 · 碎片 +' + (RANK_OF[c.rarity] + 1)) + ' · 经验 +' + expGain +
       (ups.length ? ' · 升到 ' + S.level + ' 级' : '');
     if (quiet) return;
     if (!quiet && ups.length) toast('升到 Lv ' + S.level + ' · 宝箱 +' + ups.length, 'gold');
@@ -957,7 +980,7 @@
     const favorite = S.coll[c.id]?.f;
     return '<button class="bcard ' + c.rarity + (favorite ? ' fav' : '') + '" data-act="card" data-id="' + esc(c.id) + '">' +
       '<span class="b-art"><img loading="lazy" decoding="async" src="' + portrait(c) + '" alt=""></span>' +
-      '<span class="b-rar">' + c.rarity + '</span><span class="b-meta"><span class="b-name">' + esc(c.name) + '</span></span>' +
+      '<span class="b-rar">' + c.rarity + '</span><span class="b-meta"><span class="b-name">' + cardName(c) + '</span></span>' +
       '<span class="b-work">' + esc(c.work) + '</span>' + (stamp ? '<span class="b-stamp">' + stamp + '</span>' : '') + '</button>';
   }
 
@@ -972,6 +995,8 @@
     const genN = genCount();
     return '<section class="binder">' +
       '<div class="page-head"><h2>图鉴</h2><span class="sub">已收录 ' + fmt(ownedCount()) + ' / ' + fmt(TOTAL) + '</span></div>' +
+      '<div class="series-entry"><div><strong>作品图鉴</strong><span>查看还缺谁，攒碎片开作品专场</span></div>' +
+      '<button class="btn ghost" data-act="nav" data-v="series">选作品 <b>›</b></button></div>' +
       '<div class="binder-tools"><div class="seg">' +
         '<button data-act="tab" data-v="all" aria-pressed="' + (binder.tab === 'all') + '">全部</button>' +
         '<button data-act="tab" data-v="fav" aria-pressed="' + (binder.tab === 'fav') + '">已收藏</button>' +
@@ -988,6 +1013,51 @@
         '<span>' + (binder.page + 1) + ' / ' + pages + '</span>' +
         '<button data-act="page" data-v="1"' + (binder.page >= pages - 1 ? ' disabled' : '') + '>下一页</button></div>' : '') +
       '</section>';
+  }
+
+  /* ---------------- series collections ---------------- */
+  let selectedSeries = '';
+  function seriesHTML() {
+    const cards = SERIES.get(selectedSeries) || [];
+    const count = cards.reduce((sum, c) => sum + Number(owned(c.id)), 0);
+    const options = seriesNames.map(work => '<option value="' + esc(work) + '"' +
+      (work === selectedSeries ? ' selected' : '') + '>' + esc(work) + '</option>').join('');
+    const ownedArt = cards.find(c => owned(c.id) && window.ART.characterPortrait(c)) || cards.find(c => window.ART.characterPortrait(c));
+    return '<section class="series-page"><div class="page-head"><h2>作品图鉴</h2><span class="sub">碎片 <b>' + fmt(S.shards) +
+      '</b></span></div><div class="series-tools"><button class="btn ghost" data-act="nav" data-v="binder">‹ 我的图鉴</button>' +
+      '<label for="seriesSelect">选择作品</label><select id="seriesSelect" data-act="series-select">' +
+      '<option value="">选择作品</option>' + options + '</select></div>' +
+      (cards.length ? '<div class="series-feature' + (ownedArt ? ' with-art' : '') + '">' +
+        (ownedArt ? '<img src="' + portrait(ownedArt) + '" alt="">' : '') +
+        '<div><h3>《' + esc(selectedSeries) + '》</h3><p>收录 ' + count + ' / ' + cards.length + ' · ' + (cards.length - count) +
+        ' 位待收集</p><progress aria-label="作品收录进度" value="' + count + '" max="' + cards.length + '"></progress>' +
+        '<button class="btn gold" data-act="series-open"' + (opening || S.shards < SERIES_COST || count === cards.length ? ' disabled' : '') +
+        '>' + (count === cards.length ? '已集齐' : SERIES_COST + ' 碎片 · 开专场') + '</button><small>每包 3 张，首张必出未收录角色。重复卡按稀有度给 1–5 碎片。</small></div></div>' +
+        '<div class="binder-grid">' + cards.map(c => owned(c.id) ? binderCardHTML(c) :
+          '<article class="bcard locked ' + c.rarity + '"><span class="b-art"><span class="locked-star" aria-hidden="true">' +
+          STAR + '</span></span><span class="b-rar">' + c.rarity + '</span><span class="b-meta"><span class="b-name">' +
+          cardName(c) + '</span></span><span class="b-work">尚未收录</span></article>').join('') + '</div>' :
+        '<p class="empty">选一部作品，看看已经收录了谁。</p>') + '</section>';
+  }
+  function openSeries() {
+    const work = selectedSeries;
+    const pool = SERIES.get(work);
+    if (opening || !pool || S.shards < SERIES_COST) return;
+    const missing = pool.filter(c => !owned(c.id));
+    if (!missing.length) return;
+    const pick = list => list[Math.floor(Math.random() * list.length)];
+    const guaranteed = pick(missing.flatMap(c => Array(Math.max(1, 6 - RANK_OF[c.rarity])).fill(c)));
+    const other = pool.filter(c => c.id !== guaranteed.id);
+    const second = other.length ? pick(other) : guaranteed;
+    const rest = other.filter(c => c.id !== second.id);
+    const third = pick(rest.length ? rest : pool);
+    S.shards -= SERIES_COST;
+    session = {packKey:'super', series:work, cards:[guaranteed,second,third], i:0, newOnes:0, dupes:0, exp:0,
+      note:'', sub:'《' + work + '》专场', firsts:[]};
+    S.pending = session;
+    screen = 'result';
+    revealCard();
+    window.scrollTo(0,0);
   }
 
   /* ---------------- market ---------------- */
@@ -1073,7 +1143,8 @@
     const c = getCard(id);
     if (!c) return;
     const body = cardHTML(c) + '<div class="result-actions">' + favoriteButton(id) +
-      '<span class="sub">已收到 ' + fmt(S.coll[id]?.n || 0) + ' 张</span></div>';
+      '<span class="sub">已收到 ' + fmt(S.coll[id]?.n || 0) + ' 张' +
+      (pseudoReason(c) ? ' · ' + pseudoReason(c) : '') + '</span></div>';
     openDialog('角色档案', body);
   }
 
@@ -1172,6 +1243,7 @@
     else if (act === 'skip') { finishPack(); }
     else if (act === 'odds') { showOdds(el.dataset.pack); }
     else if (act === 'chest') { openChest(); }
+    else if (act === 'series-open' && screen === 'series') openSeries();
     else if (act === 'claim') { claim(+el.dataset.i, +el.dataset.slot); }
     else if (act === 'claim-free') { claimFree(); }
     else if (act === 'card') { showCard(el.dataset.id); }
@@ -1197,6 +1269,7 @@
   document.addEventListener('input', searchCards);
   document.addEventListener('compositionend', searchCards);
   document.addEventListener('change', e => {
+    if (e.target.dataset.act === 'series-select') { selectedSeries = e.target.value; render(); $('#seriesSelect')?.focus(); return; }
     const el = e.target.closest('[data-act="sort"]');
     if (el) { binder.sort = el.value; binder.page = 0; render(); }
   });
@@ -1314,13 +1387,13 @@
     } else if (dbg === 'faces') {
       const list = CARDS.slice(0, 60);
       app.innerHTML = '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;padding:10px">' +
-        list.map(c => '<div><img src="' + portrait(c) + '" style="width:100%;image-rendering:auto;border-radius:8px"><div style="font-size:9px;text-align:center">' + esc(c.name) + '</div></div>').join('') + '</div>';
+        list.map(c => '<div><img src="' + portrait(c) + '" style="width:100%;image-rendering:auto;border-radius:8px"><div style="font-size:9px;text-align:center">' + cardName(c) + '</div></div>').join('') + '</div>';
     } else if (dbg === 'icon') {
       const names = ['路飞', '悟空', '鸣人', '五条悟', '绫波丽', '明日香', '皮卡丘', '樱木花道', '灰原哀', '木之本樱', '炭治郎', '利威尔'];
       const list = names.map(n => CARDS.filter(c => c.name === n)[0]).filter(Boolean);
       app.innerHTML = '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:12px">' +
         list.map(c => '<div style="text-align:center"><img src="' + portrait(c) + '" style="width:100%;image-rendering:auto;border-radius:10px;box-shadow:0 0 0 1px #d6c9b0">' +
-          '<div style="font-size:12px;margin-top:4px">' + esc(c.name) + '</div><div style="font-size:10px;color:#8b8073">' + esc(c.work) + '</div></div>').join('') + '</div>';
+          '<div style="font-size:12px;margin-top:4px">' + cardName(c) + '</div><div style="font-size:10px;color:#8b8073">' + esc(c.work) + '</div></div>').join('') + '</div>';
     }
   }
   boot();
