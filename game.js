@@ -8,8 +8,9 @@
   const D = window.ANIME_DATA || { cards: [], works: {}, total: 0 };
   const ORIGINAL = D.cards || [];
   const REAL = ORIGINAL.concat(window.ANIME_EXTRA || []);
+  const COLLECTIBLE = REAL.filter(isCollectible);
   const SERIES = new Map();
-  for (const card of REAL) {
+  for (const card of COLLECTIBLE) {
     if (!SERIES.has(card.work)) SERIES.set(card.work, []);
     SERIES.get(card.work).push(card);
   }
@@ -269,25 +270,13 @@
   const PACK_ORDER = ['base', 'ten', 'jp', 'cn', 'd80', 'd90', 'd00', 'd10', 'd20', 'rare', 'mega', 'super', 'gold', 'famous', 'atk', 'intel', 'bond', 'look', 'luck', 'pop', 'past', 'namesake'];
 
   /* ---------------- level & odds ---------------- */
-  const LV_START = [8000, 4000, 400, 40, 3];
-  const LV_FULL = [700, 500, 100, 10, 2];
-  const LV_REF = 100;
   function levelWeights(lv) {
-    if (lv <= LV_REF) {
-      const k = 0.045;
-      const t = (1 - Math.exp(-k * (lv - 1))) / (1 - Math.exp(-k * (LV_REF - 1)));
-      return LV_START.map((a, i) => Math.pow(a, 1 - t) * Math.pow(LV_FULL[i], t));
-    }
-    const base = LV_FULL.map(x => x / LV_FULL.reduce((a, b) => a + b, 0));
-    const target = { R: 0.36, SR: 0.13, SSR: 0.018, UR: 0.004 };
-    const f = 1 - Math.exp(-0.05 * (lv - LV_REF));
-    const s = [0, 0, 0, 0, 0];
-    s[1] = base[1] + (target.R - base[1]) * f;
-    s[2] = base[2] + (target.SR - base[2]) * f;
-    s[3] = base[3] + (target.SSR - base[3]) * f;
-    s[4] = base[4] + (target.UR - base[4]) * f;
-    s[0] = 1 - s[1] - s[2] - s[3] - s[4];
-    return s.map(x => Math.max(x, 1e-6) * 1e6);
+    const progress = 1 - Math.exp(-(lv - 1) / 300);
+    const rare = 0.008 + 0.035 * progress;
+    const superRare = 0.00028 + 0.004 * progress ** 2;
+    const special = 0.000018 + 0.00032 * progress ** 3;
+    const ultimate = 0.000001 + 0.000044 * progress ** 3;
+    return [1 - rare - superRare - special - ultimate, rare, superRare, special, ultimate];
   }
   function packWeights(pack) {
     switch (pack.w) {
@@ -300,7 +289,8 @@
     }
   }
   function oddsPct(key) {
-    const w = packWeights(PACKS[key]); const sum = w.reduce((a, b) => a + b, 0);
+    const w = key === 'past' ? pastWeights() : key === 'namesake' ? levelWeights(S.level) : availableWeights(key);
+    const sum = w.reduce((a, b) => a + b, 0);
     return w.map(x => x / sum);
   }
 
@@ -317,7 +307,7 @@
   function poolFor(packKey, rarityKey) {
     const ck = packKey + '|' + rarityKey;
     if (poolCache.has(ck)) return poolCache.get(ck);
-    const arr = filteredPool(packKey).filter(c => c.rarity === rarityKey);
+    const arr = filteredPool(packKey).filter(c => rarityOf(c) === rarityKey);
     poolCache.set(ck, arr);
     return arr;
   }
@@ -325,16 +315,29 @@
     const list = weights.map((w, i) => [w, i]);
     return RARITIES[weighted(list)];
   }
-  function pullOne(packKey) {
-    const p = PACKS[packKey];
-    const base = filteredPool(packKey);
-    const avail = {};
-    for (const c of base) avail[c.rarity] = 1;
-    let w = packWeights(p).map((x, i) => avail[RARITIES[i]] ? x : 0);
-    if (!(w.reduce((a, b) => a + b, 0) > 0)) w = [0, 0, 0, 0, 1];
-    let rk = rollRarity(w);
-    let pool = poolFor(packKey, rk);
-    if (!pool.length) pool = base;
+  function availableWeights(packKey, minRank = 0) {
+    const available = RARITIES.map((rarity, i) => i >= minRank && poolFor(packKey, rarity).length > 0);
+    const weights = packWeights(PACKS[packKey]).map((weight, i) => available[i] ? weight : 0);
+    if (weights.some(weight => weight > 0)) return weights;
+    const lowest = available.indexOf(true);
+    return weights.map((weight, i) => i === lowest ? 1 : 0);
+  }
+  function commonPool(packKey) {
+    const key = packKey + '|common';
+    if (!poolCache.has(key)) {
+      const pool = poolFor(packKey, 'N');
+      poolCache.set(key, [pool.filter(isCollectible), pool.filter(card => !isCollectible(card))]);
+    }
+    const [real, pseudo] = poolCache.get(key);
+    if (!real.length) return pseudo;
+    if (!pseudo.length) return real;
+    return Math.random() < .35 ? pseudo : real;
+  }
+  function pullOne(packKey, minRank = 0) {
+    const w = availableWeights(packKey, minRank);
+    if (!w.some(weight => weight > 0)) return null;
+    const rk = rollRarity(w);
+    const pool = rk === 'N' ? commonPool(packKey) : poolFor(packKey, rk);
     return pool[Math.floor(Math.random() * pool.length)];
   }
   function rollPack(packKey) {
@@ -342,10 +345,10 @@
     const out = [];
     for (let i = 0; i < p.n; i++) out.push(pullOne(packKey));
     if (p.guarantee) {
-      const best = out.reduce((m, c) => Math.max(m, RANK_OF[c.rarity]), 0);
+      const best = out.reduce((m, c) => Math.max(m, RANK_OF[rarityOf(c)]), 0);
       if (best < p.guarantee) {
-        const pool = CARDS.filter(c => RANK_OF[c.rarity] >= p.guarantee && (!p.f || p.f(c)));
-        if (pool.length) out[out.length - 1] = pool[Math.floor(Math.random() * pool.length)];
+        const guaranteed = pullOne(packKey, p.guarantee);
+        if (guaranteed) out[out.length - 1] = guaranteed;
       }
     }
     return out;
@@ -360,6 +363,17 @@
     const rk = rollRarityWith(packWeights(PACKS.past), rnd);
     const pool = CARDS.filter(c => c.rarity === rk);
     return pool[Math.floor(rnd() * pool.length)];
+  }
+  function pastWeights() {
+    const weights = packWeights(PACKS.past);
+    return weights.reduce((odds, weight, i) => {
+      const pool = CARDS.filter(card => card.rarity === RARITIES[i]);
+      const confirmed = pool.filter(isCollectible).length;
+      const kept = pool.length ? weight * confirmed / pool.length : 0;
+      odds[i] += kept;
+      odds[0] += weight - kept;
+      return odds;
+    }, [0, 0, 0, 0, 0]);
   }
   function genCard(name, rarity, seed) {
     const rnd = mulberry32(hash32(String(seed)));
@@ -405,11 +419,20 @@
   }
   function pullNamesake(name) {
     const rk = rollRarity(levelWeights(S.level));
-    const real = CARDS.filter(c => c.name === name && c.rarity === rk);
+    const real = COLLECTIBLE.filter(c => c.name === name && c.rarity === rk);
     if (real.length && Math.random() < 0.55) return real[Math.floor(Math.random() * real.length)];
-    return genCard(name, rk, name + '#' + rk + '#' + Math.random() + '#' + Date.now());
+    return genCard(name, 'N', name + '#' + rk + '#' + Math.random() + '#' + Date.now());
   }
-  function getCard(id) { return BY_ID.get(id) || (S.gen && S.gen[id]); }
+  function getCard(id) { return session?.cards.find(card => card.id === id) || BY_ID.get(id) || S.gen[id]; }
+  function isCollectible(card) {
+    return !!card && !card.fake && !card.gen && !card.id.startsWith('fake#') && !card.id.startsWith('ns|') &&
+      !!window.ART.characterPortrait(card);
+  }
+  function rarityOf(card) { return isCollectible(card) ? card.rarity : 'N'; }
+  function drawnCard(card) {
+    const rarity = rarityOf(card);
+    return rarity === card.rarity ? card : { ...card, rarity };
+  }
   function pseudoReason(card) {
     if (card.fake || card.gen || card.id.startsWith('fake#') || card.id.startsWith('ns|')) return '虚构或同名角色';
     return window.ART.characterPortrait(card) ? '' : '原作角色 · 立绘待核对';
@@ -429,10 +452,9 @@
     if (S.charge >= 10) { S.charge = 0; S.level++; S.chests.push(tier | 0); ups.push(S.level); }
     return ups;
   }
-  const owned = id => !!S.coll[id];
-  const ownedCount = () => Object.keys(S.coll).filter(id => BY_ID.has(id)).length;
-  const urCount = () => Object.keys(S.coll).filter(id => BY_ID.get(id) && BY_ID.get(id).rarity === 'UR').length;
-  const ssrPlusCount = () => Object.keys(S.coll).filter(id => BY_ID.get(id) && RANK_OF[BY_ID.get(id).rarity] >= 3).length;
+  const owned = id => !!S.coll[id] && isCollectible(BY_ID.get(id));
+  const ownedCount = () => COLLECTIBLE.filter(card => owned(card.id)).length;
+  const urCount = () => COLLECTIBLE.filter(card => card.rarity === 'UR' && owned(card.id)).length;
   const packCount = key => S.packs[key] || 0;
   const totalPacks = () => Object.values(S.packs).reduce((a, b) => a + b, 0);
 
@@ -610,6 +632,11 @@
   /* ---------------- render shell ---------------- */
   let screen = 'home';
   let session = S.pending && Array.isArray(S.pending.cards) ? S.pending : null;
+  if (session) {
+    session.cards = session.cards.map(drawnCard);
+    session.firsts = (session.firsts || []).filter(i => isCollectible(session.cards[i]));
+    if (!isCollectible(session.cards[session.i])) session.note = session.note?.match(/经验.*$/)?.[0] || '';
+  }
   const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)');
   if (session) screen = 'result';
   const app = $('#app');
@@ -726,7 +753,7 @@
     return '<section class="home">' +
       '<div class="home-main"><div class="home-copy"><div class="intro"><p class="eyebrow">' + STAR + ' 次元收藏</p>' +
       '<h1>开包<span>室</span></h1><p class="intro-note">收集日漫与国漫角色，建立自己的图鉴。</p></div>' +
-      '<div class="collector-stats"><div class="collector-count"><span>图鉴收录</span><strong>' + fmt(ownedCount()) + '</strong><small> / ' + fmt(TOTAL) + '</small></div>' +
+      '<div class="collector-stats"><div class="collector-count"><span>图鉴收录</span><strong>' + fmt(ownedCount()) + '</strong><small> / ' + fmt(COLLECTIBLE.length) + '</small></div>' +
       levelRowHTML() + '</div>' +
       '<div class="home-controls"><button class="btn primary" data-act="' + (n ? 'tear' : 'nav') + '" ' +
       (n ? 'data-pack="' + selPack + '"' : 'data-v="market"') + '>' +
@@ -814,6 +841,7 @@
   /* ---------------- result ---------------- */
   const favoriteIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="m12 2.8 2.8 5.7 6.3 1-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.5 6.3-1z"/></svg>';
   function favoriteButton(id) {
+    if (!owned(id)) return '';
     const fav = Boolean(S.coll[id]?.f);
     return '<button class="icon-btn favorite" data-act="fav" data-id="' + esc(id) + '" aria-label="收藏角色" aria-pressed="' + fav + '">' + favoriteIcon + '</button>';
   }
@@ -824,11 +852,13 @@
     const c = session.cards[session.i];
     const summary = session.i >= n;
     if (summary) {
+      const firsts = session.firsts.length;
+      const pseudo = session.cards.filter(card => !isCollectible(card)).length;
       const cards = session.cards.map((item, i) => binderCardHTML(item, session.firsts.includes(i) ? '新收录' : '')).join('');
       return '<section class="result pack-summary"><div class="result-bar"><button class="back-btn" data-act="back">‹ 返回主页</button></div>' +
-        '<div class="page-head"><h1>' + p.name + '</h1><span class="sub">本包已收录</span></div>' +
-        '<div class="summary-stats"><span><b>' + session.newOnes + '</b> 新收录</span><span><b>' + session.dupes +
-        '</b> 重复</span><span><b>+' + session.exp + '</b> 经验</span></div>' +
+        '<div class="page-head"><h1>' + p.name + '</h1><span class="sub">本包已揭晓</span></div>' +
+        '<div class="summary-stats"><span><b>' + firsts + '</b> 新收录</span><span><b>' + (n - firsts - pseudo) +
+        '</b> 重复</span>' + (pseudo ? '<span><b>' + pseudo + '</b> 伪卡</span>' : '') + '<span><b>+' + session.exp + '</b> 经验</span></div>' +
         '<div class="binder-grid">' + cards + '</div>' +
         '<div class="result-actions"><button class="btn ghost" data-act="nav" data-v="binder">去图鉴</button>' +
         (session.series ? '<button class="btn primary" data-act="nav" data-v="series">回作品图鉴' + ARROW + '</button>' :
@@ -844,7 +874,7 @@
       '<div class="result-side"><p class="eyebrow">' + STAR + ' 本次开包</p><h1>' + esc(caption) + '</h1>' +
       '<div class="reveal-marks">' + session.cards.map((card, i) =>
         '<i class="' + (i <= session.i ? card.rarity : '') + (i === session.i ? ' current' : '') + '"></i>').join('') + '</div>' +
-      '<p class="mini-note">' + esc(session.note) + '</p>' + levelRowHTML(true) +
+      '<p class="mini-note">' + (!isCollectible(c) ? '伪卡 · 不计入图鉴 · ' : '') + esc(session.note) + '</p>' + levelRowHTML(true) +
       '<div class="result-actions">' + favoriteButton(c.id) +
       '<button class="btn primary" data-act="next">' + (session.i + 1 === n ? '查看本包' : '下一张') + ARROW + '</button></div>' +
       (session.i + 1 < n ? '<button class="text-btn" data-act="skip">揭开剩余卡牌</button>' : '') +
@@ -874,30 +904,28 @@
 
   function revealCard(quiet = false) {
     const c = session.cards[session.i];
-    const isNew = !owned(c.id);
-    const expGain = RINFO[c.rarity].charge + (isNew ? 0 : 1);
-    if (isNew) {
-      S.coll[c.id] = { n: 0, f: false, t: Date.now() };
-      session.newOnes++;
-      session.firsts.push(session.i);
-    } else {
-      session.dupes++;
-      S.shards += RANK_OF[c.rarity] + 1;
-    }
-    S.coll[c.id].n++;
-    S.coll[c.id].t ||= Date.now();
-    if (c.gen) {
-      S.gen[c.id] = c;
-      const generated = Object.keys(S.gen);
-      if (generated.length > 400) generated.slice(0, generated.length - 400).forEach(id => delete S.gen[id]);
+    const collectible = isCollectible(c);
+    const isNew = collectible && !owned(c.id);
+    const isDuplicate = collectible && !isNew;
+    const expGain = RINFO[c.rarity].charge + Number(isDuplicate);
+    const shards = RANK_OF[c.rarity] + 1;
+    if (collectible) {
+      if (isNew) {
+        S.coll[c.id] = { n: 0, f: false, t: Date.now() };
+        session.firsts.push(session.i);
+      } else {
+        S.shards += shards;
+      }
+      S.coll[c.id].n++;
+      S.coll[c.id].t ||= Date.now();
+      S.recent = [c.id, ...S.recent.filter(id => id !== c.id)].slice(0, 12);
+      if (RANK_OF[c.rarity] >= 3) S.counters.ssrPlus++;
+      if (c.rarity === 'UR') S.counters.ur++;
     }
     S.opened++;
-    S.recent = [c.id, ...S.recent.filter(id => id !== c.id)].slice(0, 12);
-    if (RANK_OF[c.rarity] >= 3) S.counters.ssrPlus++;
-    if (c.rarity === 'UR') S.counters.ur++;
     session.exp += expGain;
     const ups = addCharge(expGain, RANK_OF[c.rarity]);
-    session.note = (isNew ? '首次收录' : '重复 · 碎片 +' + (RANK_OF[c.rarity] + 1)) + ' · 经验 +' + expGain +
+    session.note = (isNew ? '首次收录 · ' : isDuplicate ? '重复 · 碎片 +' + shards + ' · ' : '') + '经验 +' + expGain +
       (ups.length ? ' · 升到 ' + S.level + ' 级' : '');
     if (quiet) return;
     if (!quiet && ups.length) toast('升到 Lv ' + S.level + ' · 宝箱 +' + ups.length, 'gold');
@@ -918,7 +946,7 @@
     if (p.n >= 10) S.counters.ten++;
     const sub = packKey === 'past' ? '「' + name + '」的前世' :
       packKey === 'namesake' ? '与「' + name + '」同名' : '';
-    session = { packKey, cards, i: 0, newOnes: 0, dupes: 0, exp: 0, note: '', sub, firsts: [] };
+    session = { packKey, cards: cards.map(drawnCard), i: 0, exp: 0, note: '', sub, firsts: [] };
     S.pending = session;
     screen = 'result';
     revealCard();
@@ -957,11 +985,8 @@
   /* ---------------- binder ---------------- */
   const binder = { tab: 'all', tier: '', sort: 'rare', page: 0, query: '' };
   const PAGE_SIZE = 48;
-  function genCount() { return Object.keys(S.gen || {}).filter(id => owned(id)).length; }
   function binderList() {
-    let arr;
-    if (binder.tab === 'gen') arr = Object.values(S.gen || {}).filter(c => owned(c.id));
-    else arr = CARDS.filter(c => owned(c.id));
+    let arr = COLLECTIBLE.filter(c => owned(c.id));
     if (binder.tab === 'fav') arr = arr.filter(c => S.coll[c.id] && S.coll[c.id].f);
     if (binder.tier) arr = arr.filter(c => c.rarity === binder.tier);
     if (binder.query) {
@@ -977,7 +1002,7 @@
     return arr;
   }
   function binderCardHTML(c, stamp) {
-    const favorite = S.coll[c.id]?.f;
+    const favorite = owned(c.id) && S.coll[c.id].f;
     return '<button class="bcard ' + c.rarity + (favorite ? ' fav' : '') + '" data-act="card" data-id="' + esc(c.id) + '">' +
       '<span class="b-art"><img loading="lazy" decoding="async" src="' + portrait(c) + '" alt=""></span>' +
       '<span class="b-rar">' + c.rarity + '</span><span class="b-meta"><span class="b-name">' + cardName(c) + '</span></span>' +
@@ -992,15 +1017,13 @@
     const grid = slice.length ? slice.map(c => binderCardHTML(c)).join('') :
       '<div class="empty" style="grid-column:1/-1">' + (ownedCount() ? '这个筛选下没有卡' : '还没抽到卡，回主页开包吧') + '</div>';
     const tiers = ['', 'N', 'R', 'SR', 'SSR', 'UR'];
-    const genN = genCount();
     return '<section class="binder">' +
-      '<div class="page-head"><h2>图鉴</h2><span class="sub">已收录 ' + fmt(ownedCount()) + ' / ' + fmt(TOTAL) + '</span></div>' +
+      '<div class="page-head"><h2>图鉴</h2><span class="sub">已收录 ' + fmt(ownedCount()) + ' / ' + fmt(COLLECTIBLE.length) + '</span></div>' +
       '<div class="series-entry"><div><strong>作品图鉴</strong><span>查看还缺谁，攒碎片开作品专场</span></div>' +
       '<button class="btn ghost" data-act="nav" data-v="series">选作品 <b>›</b></button></div>' +
       '<div class="binder-tools"><div class="seg">' +
         '<button data-act="tab" data-v="all" aria-pressed="' + (binder.tab === 'all') + '">全部</button>' +
-        '<button data-act="tab" data-v="fav" aria-pressed="' + (binder.tab === 'fav') + '">已收藏</button>' +
-        (genN ? '<button data-act="tab" data-v="gen" aria-pressed="' + (binder.tab === 'gen') + '">缘分 ' + genN + '</button>' : '') + '</div>' +
+        '<button data-act="tab" data-v="fav" aria-pressed="' + (binder.tab === 'fav') + '">已收藏</button></div>' +
         '<input class="binder-search" type="search" data-act="search" placeholder="搜角色或作品" aria-label="搜角色或作品" value="' + esc(binder.query) + '">' +
         '<select class="sort-select" data-act="sort" aria-label="排序">' +
           [['rare', '稀有度'], ['new', '最新收录'], ['screen', '寿命最长'], ['人气', '人气最高'], ['战力', '战力最高'], ['颜值', '颜值最高']]
@@ -1022,7 +1045,7 @@
     const count = cards.reduce((sum, c) => sum + Number(owned(c.id)), 0);
     const options = seriesNames.map(work => '<option value="' + esc(work) + '"' +
       (work === selectedSeries ? ' selected' : '') + '>' + esc(work) + '</option>').join('');
-    const ownedArt = cards.find(c => owned(c.id) && window.ART.characterPortrait(c)) || cards.find(c => window.ART.characterPortrait(c));
+    const ownedArt = cards.find(c => owned(c.id)) || cards[0];
     return '<section class="series-page"><div class="page-head"><h2>作品图鉴</h2><span class="sub">碎片 <b>' + fmt(S.shards) +
       '</b></span></div><div class="series-tools"><button class="btn ghost" data-act="nav" data-v="binder">‹ 我的图鉴</button>' +
       '<label for="seriesSelect">选择作品</label><select id="seriesSelect" data-act="series-select">' +
@@ -1052,7 +1075,7 @@
     const rest = other.filter(c => c.id !== second.id);
     const third = pick(rest.length ? rest : pool);
     S.shards -= SERIES_COST;
-    session = {packKey:'super', series:work, cards:[guaranteed,second,third], i:0, newOnes:0, dupes:0, exp:0,
+    session = {packKey:'super', series:work, cards:[guaranteed,second,third], i:0, exp:0,
       note:'', sub:'《' + work + '》专场', firsts:[]};
     S.pending = session;
     screen = 'result';
@@ -1137,14 +1160,14 @@
       '<div class="odds-row ' + r + '"><span class="r">' + r + ' · ' + RINFO[r].name + '</span><span>' +
       weights[i].toFixed(digits(weights[i])) + '%</span></div>').join('');
     openDialog(pack.name + ' · 卡池概率', rows + '<p class="odds-note">' + esc(pack.desc) +
-      (pack.guarantee ? '。表格为单张权重，保底单独生效。' : '。表格为单张基础权重，实际池受卡包主题限制。') + '</p>');
+      (pack.guarantee ? '。保底卡单独计算。' : key === 'namesake' ? '。表格为寻找同名角色的档位权重，生成的伪卡为 N 档。' : '。表格为本包的单张抽取概率。') + '</p>');
   }
   function showCard(id) {
     const c = getCard(id);
     if (!c) return;
-    const body = cardHTML(c) + '<div class="result-actions">' + favoriteButton(id) +
-      '<span class="sub">已收到 ' + fmt(S.coll[id]?.n || 0) + ' 张' +
-      (pseudoReason(c) ? ' · ' + pseudoReason(c) : '') + '</span></div>';
+    const caption = pseudoReason(c) || ('已收到 ' + fmt(S.coll[id]?.n || 0) + ' 张');
+    const body = cardHTML(drawnCard(c)) + '<div class="result-actions">' + favoriteButton(id) +
+      '<span class="sub">' + caption + '</span></div>';
     openDialog('角色档案', body);
   }
 
@@ -1197,7 +1220,7 @@
     save(); checkTrophies(); render();
   }
   function toggleFav(id) {
-    if (!S.coll[id]) return;
+    if (!owned(id)) return;
     S.coll[id].f = !S.coll[id].f;
     save();
     $$('[data-act="fav"]').filter(button => button.dataset.id === id)
@@ -1326,7 +1349,7 @@
     if (box) box.insertAdjacentHTML('afterbegin', '<pre style="color:#a02020;font-size:12px;padding:8px;white-space:pre-wrap">' + esc(e.message || '') + '</pre>');
   });
   function seedDemo() {
-    const picks = CARDS.filter(c => c.rarity !== 'N').slice().sort(() => Math.random() - .5).slice(0, 108);
+    const picks = COLLECTIBLE.filter(c => c.rarity !== 'N').sort(() => Math.random() - .5).slice(0, 108);
     picks.forEach(c => { S.coll[c.id] = { n: 1, f: Math.random() < .12, t: Date.now() }; });
     S.level = 16; S.charge = 4; S.opened = 64; S.chests = [0, 2];
     S.packs = { base: 3, ten: 1, jp: 2, cn: 1, rare: 2, super: 1, gold: 1, famous: 1, d10: 2 };
@@ -1383,7 +1406,7 @@
         persist();
       } catch (err) { document.title = 'FATE err ' + err.message; return; }
       document.title = 'FATE ok cards=' + (session ? session.cards.length : 0) + ' coll=' + ownedCount() + ' gen=' + Object.keys(S.gen || {}).length;
-      binder.tab = 'gen'; screen = 'binder'; render();
+      screen = 'binder'; render();
     } else if (dbg === 'faces') {
       const list = CARDS.slice(0, 60);
       app.innerHTML = '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;padding:10px">' +
